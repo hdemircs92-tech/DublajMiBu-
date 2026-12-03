@@ -71,6 +71,7 @@ class PanelActivity : AppCompatActivity()
 	{
 		super.onCreate(savedInstanceState)
 		ayarlar = Ayarlar(this)
+		HataKaydi.kur(this)
 		// Remote Play varsayılanları: 1080p/60, H.264 (TV'lerde en uyumlu)
 		try
 		{
@@ -107,6 +108,13 @@ class PanelActivity : AppCompatActivity()
 			guncellemeDenetle(false)
 		}
 		oynaDugmesi.post { oynaDugmesi.requestFocus() }
+		HataKaydi.oku(this)?.let { iz ->
+			MaterialAlertDialogBuilder(this)
+				.setTitle("Uygulama az önce kapandı")
+				.setMessage("Bu ekranın fotoğrafını çekip gönderirsen sorunu düzeltirim:\n\n$iz")
+				.setPositiveButton("Tamam", null)
+				.show()
+		}
 	}
 
 	override fun onResume()
@@ -319,9 +327,47 @@ class PanelActivity : AppCompatActivity()
 			.setMessage("1) PS5'te: Ayarlar → Sistem → Remote Play → Cihazı Bağla. Ekranda 8 haneli kod çıkacak.\n" +
 				"2) Açılacak listede PS5'ini seç (TV ile aynı ağda olmalı), PS5 seçili kalsın, kodu yaz ve onayla.\n\n" +
 				"Bundan sonra yalnız OYNA'ya basman yeter.")
-			.setPositiveButton("Devam") { _, _ -> startActivity(Intent(this, MainActivity::class.java)) }
+			.setPositiveButton("Devam") { _, _ -> lifecycleScope.launch { eslestirmeyiAc() } }
 			.setNegativeButton("Vazgeç", null)
 			.show()
+	}
+
+	/** PS5'i ağda bulur ve doğrudan eşleştirme ekranını açar (konsol listesi ekranı atlanır). */
+	private suspend fun eslestirmeyiAc()
+	{
+		val bekle = MaterialAlertDialogBuilder(this).setMessage("PS5 ağda aranıyor...").setCancelable(false).show()
+		val kesif = DiscoveryManager()
+		var adres: String? = null
+		try
+		{
+			kesif.active = true
+			kesif.resume()
+			adres = withTimeoutOrNull(5000) {
+				var a: String? = null
+				while(a == null)
+				{
+					a = kesif.discoveredHosts.value.firstOrNull { it.hostAddr != null && it.isPS5 }?.hostAddr
+						?: kesif.discoveredHosts.value.firstOrNull { it.hostAddr != null }?.hostAddr
+					if(a == null) delay(200)
+				}
+				a
+			}
+		}
+		catch(e: Exception) { }
+		finally
+		{
+			try { kesif.dispose() } catch(e: Exception) { }
+			bekle.dismiss()
+		}
+		val niyet = Intent(this, com.metallic.chiaki.regist.RegistActivity::class.java)
+		if(adres != null)
+		{
+			ayarlar.sonKonsolKaydet(adres, true, ayarlar.sonKonsolKayitId)
+			niyet.putExtra(com.metallic.chiaki.regist.RegistActivity.EXTRA_HOST, adres)
+			niyet.putExtra(com.metallic.chiaki.regist.RegistActivity.EXTRA_BROADCAST, false)
+		}
+		else Toast.makeText(this, "PS5 ağda bulunamadı; eşleştirme ekranı tüm ağda arayacak.", Toast.LENGTH_LONG).show()
+		startActivity(niyet)
 	}
 
 	private fun oyna()
