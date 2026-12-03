@@ -73,19 +73,10 @@ class KatmanView(context: Context) : View(context)
 		val h = height.toFloat()
 		if(w <= 0 || h <= 0) return
 
-		// 1) İngilizce altyazının üstünü kapatan şerit
-		val k = kapatma
-		if(k != null && ayarlar.ingilizceyiKapat && altyazi.isNotEmpty())
-		{
-			kutuBoya.color = ayarlar.arkaRengi or 0xFF000000.toInt()
-			geciciKutu.set(k.left * w - h * 0.012f, k.top * h - h * 0.008f, k.right * w + h * 0.012f, k.bottom * h + h * 0.008f)
-			canvas.drawRoundRect(geciciKutu, h * 0.01f, h * 0.01f, kutuBoya)
-		}
-
-		// 2) Ekran yazılarının çevirisi (yerinde)
+		// 1) Ekran yazılarının çevirisi (yerinde)
 		for(e in ekran) ekranYazisiCiz(canvas, e, w, h)
 
-		// 3) Türkçe altyazı
+		// 2) Türkçe altyazı (İngilizcenin tam üstünde, tek kutu)
 		val satirlar = altyazi
 		if(satirlar.isNotEmpty()) altyaziCiz(canvas, satirlar, w, h)
 
@@ -118,20 +109,38 @@ class KatmanView(context: Context) : View(context)
 		val katman = StaticLayout.Builder.obtain(metin, 0, metin.length, yaziBoya, Math.ceil(genislik.toDouble()).toInt().coerceAtLeast(1))
 			.setAlignment(Layout.Alignment.ALIGN_CENTER).setLineSpacing(0f, 1.05f).build()
 		val pad = boyut * 0.55f
-		val kutuG = katman.width + pad * 2
-		val kutuY = katman.height + pad * 1.1f
-		val altKenar = h * ayarlar.altyaziKonum / 100f
-		val sol = (w - kutuG) / 2f
-		val ust = (altKenar - kutuY).coerceAtLeast(0f)
-		val opak = ayarlar.arkaOpaklik
+		var kutuG = katman.width + pad * 2
+		var kutuY = katman.height + pad * 1.1f
+		val k = kapatma
+		val kapat = k != null && ayarlar.ingilizceyiKapat
+		var opak = ayarlar.arkaOpaklik
+		val sol: Float
+		val ust: Float
+		if(kapat && k != null)
+		{
+			// Tek katman: Türkçe kutu İngilizce altyazının yerine oturur ve onu tamamen örter
+			kutuG = maxOf(kutuG, k.width() * w + h * 0.03f)
+			kutuY = maxOf(kutuY, k.height() * h + h * 0.02f)
+			sol = (k.centerX() * w - kutuG / 2f).coerceIn(0f, maxOf(0f, w - kutuG))
+			ust = (k.centerY() * h - kutuY / 2f).coerceIn(0f, maxOf(0f, h - kutuY))
+			opak = maxOf(opak, 92)
+		}
+		else
+		{
+			val altKenar = h * ayarlar.altyaziKonum / 100f
+			sol = (w - kutuG) / 2f
+			ust = (altKenar - kutuY).coerceAtLeast(0f)
+		}
 		if(opak > 0)
 		{
 			kutuBoya.color = (ayarlar.arkaRengi and 0x00FFFFFF) or ((opak * 255 / 100) shl 24)
 			geciciKutu.set(sol, ust, sol + kutuG, ust + kutuY)
 			canvas.drawRoundRect(geciciKutu, boyut * 0.4f, boyut * 0.4f, kutuBoya)
 		}
+		val metinX = sol + (kutuG - katman.width) / 2f
+		val metinY = ust + (kutuY - katman.height) / 2f
 		canvas.save()
-		canvas.translate(sol + pad, ust + pad * 0.55f)
+		canvas.translate(metinX, metinY)
 		if(opak < 35)
 		{
 			// arka fon yoksa okunsun diye siyah kontur

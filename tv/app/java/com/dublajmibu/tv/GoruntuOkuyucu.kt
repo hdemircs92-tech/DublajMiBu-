@@ -1,6 +1,7 @@
 package com.dublajmibu.tv
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
@@ -28,14 +29,20 @@ class GoruntuOkuyucu(
 		private const val TAG = "DmbOkuyucu"
 		const val KARE_G = 1600
 		const val KARE_Y = 900
-		const val YAMA_PAYI = 3
+		const val YAMA_PAYI = 4
 		private val AD_DESENI = Regex("^\\s*([A-Z][A-Za-z'.\\-]{1,20}(?: [A-Z][A-Za-z'.\\-]{1,20}){0,2})\\s*:\\s*(.+)$")
 	}
 
+	// Altyazı ve ekran yazıları iki ayrı döngüde, ayrı tanıyıcılarla okunur: yavaş tam ekran okuma altyazıyı asla bekletmez.
 	private val tanima = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+	private val tanimaEkran = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 	private val kapsam = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-	private var is_: Job? = null
+	private var isAlt: Job? = null
+	private var isEkran: Job? = null
 	private val kare: Bitmap = Bitmap.createBitmap(KARE_G, KARE_Y, Bitmap.Config.ARGB_8888)
+	private val kareB: Bitmap = Bitmap.createBitmap(KARE_G, KARE_Y, Bitmap.Config.ARGB_8888)
+	private val kareBTuval = Canvas(kareB)
+	@Volatile private var kareVar = false
 
 	// ---- altyazı durumu ----
 	@Volatile private var gosterilenAnahtar: String? = null
@@ -43,25 +50,33 @@ class GoruntuOkuyucu(
 	@Volatile private var bekleyenAnahtar: String? = null
 
 	// ---- ekran yazıları durumu ----
-	private class Ogeler(var kutu: RectF, val kaynak: String, var tr: String?, var arka: Int, var yazi: Int, var kayip: Int, val ortali: Boolean, var yama: Bitmap?, var satir: Int)
+	private class Ogeler(
+		var kutu: RectF, var pk: Rect, val kaynak: String, var tr: String?, val hazir: Boolean,
+		var arka: Int, var yazi: Int, var duz: Boolean, var yama: Bitmap?, var satir: Int,
+		var kayip: Int = 0, var sabit: Int = 0, var imza: IntArray, var maske: BooleanArray, var degisti: Int = 0)
 	private val ogeler = LinkedHashMap<String, Ogeler>()
 	private val cevriliyor = ConcurrentHashMap.newKeySet<String>()
 	private var sonKucuk: IntArray? = null
-	private var sonEkran = 0L
+	private var denetimSayac = 0
 
 	// ---- tanılama ----
-	@Volatile private var olcum = ""
+	@Volatile private var tAltSon = 0L
+	@Volatile private var tEkranSon = 0L
 
 	fun baslat()
 	{
-		if(is_ != null) return
-		is_ = kapsam.launch { dongu() }
+		if(isAlt != null) return
+		isAlt = kapsam.launch { altyaziDongusu() }
+		isEkran = kapsam.launch { ekranDongusu() }
 	}
 
 	fun durdur()
 	{
-		is_?.cancel()
-		is_ = null
+		isAlt?.cancel(); isAlt = null
+		isEkran?.cancel(); isEkran = null
+		synchronized(ogeler) { ogeler.clear() }
+		gosterilenAnahtar = null
+		bekleyenAnahtar = null
 		katman.temizle()
 	}
 
@@ -70,9 +85,11 @@ class GoruntuOkuyucu(
 		durdur()
 		kapsam.cancel()
 		try { tanima.close() } catch(e: Exception) { }
+		try { tanimaEkran.close() } catch(e: Exception) { }
 	}
 
-	private suspend fun dongu()
+	/** Hızlı döngü (~110 ms): kare alır, altyazıyı okur, ekrandaki çevirilerin hâlâ yerinde olup olmadığını denetler. */
+	private suspend fun altyaziDongusu()
 	{
 		while(currentCoroutineContext().isActive)
 		{
@@ -81,11 +98,12 @@ class GoruntuOkuyucu(
 			val tKare = SystemClock.elapsedRealtime() - bas
 			if(!alindi)
 			{
+				kareVar = false
 				delay(200)
 				continue
 			}
+			kareVar = true
 			var tAlt = 0L
-			var tEkran = 0L
 			try
 			{
 				if(ayarlar.altyaziCevirisi)
@@ -94,31 +112,52 @@ class GoruntuOkuyucu(
 					altyaziOku()
 					tAlt = SystemClock.elapsedRealtime() - t0
 				}
-				val simdi = SystemClock.elapsedRealtime()
-				if(ayarlar.ekranCevirisi && simdi - sonEkran >= oyun.ekranAraligiMs)
+				else if(gosterilenAnahtar != null)
 				{
-					sonEkran = simdi
-					ekranOku()
-					tEkran = SystemClock.elapsedRealtime() - simdi
+					gosterilenAnahtar = null
+					katman.altyaziGoster(emptyList(), null)
 				}
-				else if(!ayarlar.ekranCevirisi && ogeler.isNotEmpty())
+				if(ayarlar.ekranCevirisi) ekranDenetle()
+			}
+			catch(e: CancellationException) { throw e }
+			catch(e: Exception) { Log.w(TAG, "altyazı okuma hatası", e) }
+
+			tAltSon = tAlt
+			katman.tani = if(ayarlar.tanilamaAcik)
+				"kare ${tKare}ms  altyazı ${tAlt}ms  ekran ${tEkranSon}ms  hazır veri: ${depo.hazirVeriSayisi}  çevirmen: ${if(depo.cevirmenHazir) "hazır" else "iniyor"}"
+			else null
+			val bekle = oyun.altyaziAraligiMs - (SystemClock.elapsedRealtime() - bas)
+			if(bekle > 0) delay(bekle)
+		}
+	}
+
+	/** Yavaş döngü: son karenin kopyasında bütün ekranı okur. */
+	private suspend fun ekranDongusu()
+	{
+		while(currentCoroutineContext().isActive)
+		{
+			if(!ayarlar.ekranCevirisi)
+			{
+				if(synchronized(ogeler) { ogeler.isNotEmpty() })
 				{
 					synchronized(ogeler) { ogeler.clear() }
 					katman.ekranGoster(emptyList())
 				}
+				delay(400)
+				continue
+			}
+			if(!kareVar) { delay(200); continue }
+			val bas = SystemClock.elapsedRealtime()
+			try
+			{
+				withContext(Dispatchers.Main) { kareBTuval.drawBitmap(kare, 0f, 0f, null) }
+				ekranOku()
 			}
 			catch(e: CancellationException) { throw e }
-			catch(e: Exception) { Log.w(TAG, "okuma hatası", e) }
-
-			if(ayarlar.tanilamaAcik)
-			{
-				olcum = "kare ${tKare}ms  altyazı ${tAlt}ms  ekran ${tEkran}ms  hazır veri: ${depo.hazirVeriSayisi}  çevirmen: ${if(depo.cevirmenHazir) "hazır" else "iniyor"}"
-				katman.tani = olcum
-			}
-			else katman.tani = null
+			catch(e: Exception) { Log.w(TAG, "ekran okuma hatası", e) }
 			val gecen = SystemClock.elapsedRealtime() - bas
-			val bekle = oyun.altyaziAraligiMs - gecen
-			if(bekle > 0) delay(bekle)
+			tEkranSon = gecen
+			delay(maxOf(150L, oyun.ekranAraligiMs - gecen))
 		}
 	}
 
@@ -231,19 +270,39 @@ class GoruntuOkuyucu(
 
 	// ======================= EKRAN YAZILARI =======================
 
-	private suspend fun ekranOku()
+	/** Her hızlı karede: ekrandaki bir yazının yeri değiştiyse (telefon kapandı, menü değişti) çevirisi hemen kalkar. */
+	private fun ekranDenetle()
 	{
-		// sahne kesmesi: küçük resim çok değiştiyse eski çeviriler hemen kalkar
+		if(++denetimSayac % 2 != 0) return
 		val kucuk = kucukResim(kare)
 		val onceki = sonKucuk
 		sonKucuk = kucuk
-		if(onceki != null && fark(onceki, kucuk) > 28 && ogeler.isNotEmpty())
-		{
-			synchronized(ogeler) { ogeler.clear() }
-			katman.ekranGoster(emptyList())
+		var degisti = false
+		synchronized(ogeler) {
+			if(ogeler.isEmpty()) return
+			if(onceki != null && fark(onceki, kucuk) > 28)
+			{
+				ogeler.clear()
+				degisti = true
+			}
+			else
+			{
+				val it_ = ogeler.values.iterator()
+				while(it_.hasNext())
+				{
+					val o = it_.next()
+					val d = imzaFark(o.imza, imzaAl(kare, o.pk), o.maske)
+					if(d > 28) { if(++o.degisti >= 2) { it_.remove(); degisti = true } }
+					else o.degisti = 0
+				}
+			}
 		}
+		if(degisti) yayinla()
+	}
 
-		val sonuc: Text = tanima.process(InputImage.fromBitmap(kare, 0)).await()
+	private suspend fun ekranOku()
+	{
+		val sonuc: Text = tanimaEkran.process(InputImage.fromBitmap(kareB, 0)).await()
 		val b = oyun.altyaziBolgesi
 		val gorulen = HashSet<String>()
 		synchronized(ogeler) {
@@ -254,11 +313,11 @@ class GoruntuOkuyucu(
 			val bk = blok.boundingBox ?: continue
 			val mx = bk.exactCenterX() / KARE_G
 			val my = bk.exactCenterY() / KARE_Y
-			if(mx in b.sol..b.sag && my in b.ust..b.alt) continue      // altyazı bölgesi ayrı okunuyor
+			if(ayarlar.altyaziCevirisi && mx in b.sol..b.sag && my in b.ust..b.alt) continue      // altyazı ayrı okunuyor
 			if(paragrafMi(satirlar))
-				ogeIsle(satirlar.joinToString(" ") { it.text.trim() }, bk, gorulen, false, satirlar.size)
+				ogeIsle(satirlar.joinToString(" ") { it.text.trim() }, bk, gorulen, satirlar.size)
 			else for(s in satirlar)
-				ogeIsle(s.text.trim(), s.boundingBox!!, gorulen, false, 1)
+				ogeIsle(s.text.trim(), s.boundingBox!!, gorulen, 1)
 		}
 		val it_ = ogeler.entries.iterator()
 		while(it_.hasNext())
@@ -267,8 +326,8 @@ class GoruntuOkuyucu(
 			if(e.key !in gorulen && ++e.value.kayip >= 2) it_.remove()
 		}
 		}
-		yayinla()
 		eksikleriCevir()
+		yayinla()
 	}
 
 	private fun paragrafMi(s: List<Text.Line>): Boolean
@@ -295,7 +354,14 @@ class GoruntuOkuyucu(
 		return k.joinToString(" ")
 	}
 
-	private fun ogeIsle(metin_: String, kutu: Rect, gorulen: HashSet<String>, ortali: Boolean, satir: Int)
+
+	/** Tabela / dünya yazısı gibi: küçük harf hiç yok (SLIDES & SNEAKERS, SPIRE THEATRE). Bunlar yalnızca hazır veride varsa çevrilir. */
+	private fun tabelaGibi(m: String): Boolean = m.any { it.isUpperCase() } && m.none { it.isLowerCase() }
+
+	/** Hazır veride olmayan yazı ancak oyun arayüzüne benziyorsa çevrilir: düz renkli zemin, yerinde duruyor, tabela değil. */
+	private fun uygun(o: Ogeler): Boolean = o.hazir || (o.duz && o.sabit >= 1 && !tabelaGibi(o.kaynak))
+
+	private fun ogeIsle(metin_: String, kutu: Rect, gorulen: HashSet<String>, satir: Int)
 	{
 		val metin = simgeTemizle(metin_)
 		val n = Normal.norm(metin)
@@ -306,73 +372,151 @@ class GoruntuOkuyucu(
 		val var_ = ogeler[n]
 		if(var_ != null)
 		{
+			val kaydi = Math.abs(var_.kutu.left - r.left) + Math.abs(var_.kutu.top - r.top) > 0.006f
 			var_.kutu = r
+			var_.pk = Rect(kutu)
 			var_.kayip = 0
-			var_.yama = yamaYap(kutu)      // arkadaki görüntü değişirse yama da tazelenir
+			var_.degisti = 0
+			if(kaydi)
+			{
+				var_.sabit = 0
+				val f = fonBul(kutu)
+				var_.arka = f.arka; var_.yazi = f.yazi; var_.duz = f.duz; var_.yama = f.yama
+			}
+			else var_.sabit++
+			var_.imza = imzaAl(kareB, kutu)
+			var_.maske = maskeYap(var_.imza, var_.arka)
 			return
 		}
-		val (arka, yazi) = renkler(kutu)
-		val hazir = depo.hemenBul(metin)?.tr
-		val oge = Ogeler(r, metin, hazir, arka, yazi, 0, ortali, yamaYap(kutu), satir)
-		ogeler[n] = oge
+		val f = fonBul(kutu)
+		val bulunan = depo.hemenBul(metin)
+		val hazir = bulunan != null && bulunan.kaynak == 0
+		val iz = imzaAl(kareB, kutu)
+		ogeler[n] = Ogeler(r, Rect(kutu), metin, bulunan?.tr, hazir, f.arka, f.yazi, f.duz, f.yama, satir, imza = iz, maske = maskeYap(iz, f.arka))
 	}
 
-	/** Hazır veride olmayan bütün yazılar tek seferde çevrilir (tek tek sıraya girip 20 sn beklemesin). */
+	/** Hazır veride olmayan uygun yazılar tek seferde çevrilir. */
 	private fun eksikleriCevir()
 	{
 		if(!ayarlar.cihazCevirmeni) return
 		val eksik = synchronized(ogeler) {
-			ogeler.entries.filter { it.value.tr == null && it.key !in cevriliyor }.map { it.key to it.value.kaynak }
+			ogeler.entries.filter { it.value.tr == null && uygun(it.value) && it.key !in cevriliyor }.map { it.key to it.value.kaynak }
 		}
 		if(eksik.isEmpty()) return
 		eksik.forEach { cevriliyor.add(it.first) }
 		kapsam.launch {
-			val sonuc = depo.cevirToplu(eksik.map { it.second })
-			synchronized(ogeler) { eksik.forEachIndexed { i, (n, _) -> sonuc.getOrNull(i)?.let { ogeler[n]?.tr = it } } }
-			eksik.forEach { cevriliyor.remove(it.first) }
+			try
+			{
+				val sonuc = depo.cevirToplu(eksik.map { it.second })
+				synchronized(ogeler) { eksik.forEachIndexed { i, (n, _) -> sonuc.getOrNull(i)?.let { ogeler[n]?.tr = it } } }
+			}
+			finally { eksik.forEach { cevriliyor.remove(it.first) } }
 			yayinla()
 		}
 	}
 
-	/** PC'deki gibi doğal görünüm: İngilizce yazının yeri, çevresindeki renklerden yumuşakça doldurulur (yazı silinmiş gibi).
-	 *  Her iç nokta, aynı satırdaki sol/sağ kenar ile aynı sütundaki üst/alt kenar renklerinin ağırlıklı karışımıdır. */
-	private fun yamaYap(k: Rect): Bitmap?
+	private class Fon(val arka: Int, val yazi: Int, val duz: Boolean, val yama: Bitmap?)
+
+	/** Yazının zemini: kutunun hemen dışındaki halkada en çok görülen renk. Zemin düzse (oyun kutuları, telefon balonları)
+	 *  yazının yeri o renkle doldurulur; karışık zeminde yazının yeri bulanıklaştırılır. Yazı rengi zeminden en ayrık piksellerdir. */
+	private fun fonBul(k: Rect): Fon
 	{
-		val pay = YAMA_PAYI
-		val x0 = (k.left - pay).coerceIn(0, KARE_G - 2)
-		val y0 = (k.top - pay).coerceIn(0, KARE_Y - 2)
-		val x1 = (k.right + pay).coerceIn(x0 + 2, KARE_G - 1)
-		val y1 = (k.bottom + pay).coerceIn(y0 + 2, KARE_Y - 1)
-		val w = x1 - x0 + 1
-		val h = y1 - y0 + 1
-		if(w < 4 || h < 4 || w * h > 600_000) return null
-		val p = IntArray(w * h)
-		try { kare.getPixels(p, 0, w, x0, y0, w, h) } catch(e: Exception) { return null }
-		val o = IntArray(w * h)
-		for(y in 0 until h)
+		val x0 = (k.left - YAMA_PAYI).coerceIn(0, KARE_G - 1)
+		val x1 = (k.right + YAMA_PAYI).coerceIn(x0, KARE_G - 1)
+		val y0 = (k.top - YAMA_PAYI).coerceIn(0, KARE_Y - 1)
+		val y1 = (k.bottom + YAMA_PAYI).coerceIn(y0, KARE_Y - 1)
+		val halka = ArrayList<Int>(160)
+		val adimX = maxOf(1, (x1 - x0) / 40)
+		var x = x0
+		while(x <= x1) { halka.add(kareB.getPixel(x, y0)); halka.add(kareB.getPixel(x, y1)); halka.add(kareB.getPixel(x, (y0 + 1).coerceAtMost(y1))); x += adimX }
+		val adimY = maxOf(1, (y1 - y0) / 10)
+		var y = y0
+		while(y <= y1) { halka.add(kareB.getPixel(x0, y)); halka.add(kareB.getPixel(x1, y)); y += adimY }
+
+		// en kalabalık renk kümesi
+		val sayac = HashMap<Int, Int>()
+		for(p in halka) { val a = ((Color.red(p) shr 4) shl 8) or ((Color.green(p) shr 4) shl 4) or (Color.blue(p) shr 4); sayac[a] = (sayac[a] ?: 0) + 1 }
+		val tepe = sayac.maxByOrNull { it.value }!!.key
+		val tr0 = ((tepe shr 8) and 15) * 16 + 8; val tg0 = ((tepe shr 4) and 15) * 16 + 8; val tb0 = (tepe and 15) * 16 + 8
+		var r = 0L; var g = 0L; var bl = 0L; var n = 0
+		for(p in halka)
 		{
-			val sol = p[y * w]; val sag = p[y * w + w - 1]
-			val fy = y.toFloat() / (h - 1)
-			for(x in 0 until w)
-			{
-				val ust = p[x]; val alt = p[(h - 1) * w + x]
-				val fx = x.toFloat() / (w - 1)
-				// yatay ve dikey ara değer; kenara yakın olan yön daha ağır basar
-				val dx = minOf(fx, 1f - fx); val dy = minOf(fy, 1f - fy)
-				val ay = if(dx + dy <= 0f) 0.5f else dy / (dx + dy)   // ay: yatay ağırlığı
-				var renk = 0xFF shl 24
-				var sh = 16
-				while(sh >= 0)
-				{
-					val yatay = ((sol shr sh) and 0xFF) * (1f - fx) + ((sag shr sh) and 0xFF) * fx
-					val dikey = ((ust shr sh) and 0xFF) * (1f - fy) + ((alt shr sh) and 0xFF) * fy
-					renk = renk or ((yatay * ay + dikey * (1f - ay)).toInt().coerceIn(0, 255) shl sh)
-					sh -= 8
-				}
-				o[y * w + x] = renk
-			}
+			if(Math.abs(Color.red(p) - tr0) + Math.abs(Color.green(p) - tg0) + Math.abs(Color.blue(p) - tb0) < 48)
+			{ r += Color.red(p); g += Color.green(p); bl += Color.blue(p); n++ }
 		}
-		return Bitmap.createBitmap(o, w, h, Bitmap.Config.ARGB_8888)
+		val arka = if(n > 0) Color.rgb((r / n).toInt(), (g / n).toInt(), (bl / n).toInt()) else Color.rgb(tr0, tg0, tb0)
+		val duz = halka.isNotEmpty() && n * 100 / halka.size >= 65
+
+		// yazı rengi: içerideki, zeminden belirgin ayrılan pikseller
+		val ic = ArrayList<Pair<Int, Int>>()
+		val ax = maxOf(1, k.width() / 40); val ay = maxOf(1, k.height() / 8)
+		var yy = k.top.coerceIn(0, KARE_Y - 1)
+		while(yy <= k.bottom.coerceIn(0, KARE_Y - 1))
+		{
+			var xx = k.left.coerceIn(0, KARE_G - 1)
+			while(xx <= k.right.coerceIn(0, KARE_G - 1))
+			{
+				val p = kareB.getPixel(xx, yy)
+				val d = Math.abs(Color.red(p) - Color.red(arka)) + Math.abs(Color.green(p) - Color.green(arka)) + Math.abs(Color.blue(p) - Color.blue(arka))
+				if(d > 90) ic.add(d to p)
+				xx += ax
+			}
+			yy += ay
+		}
+		ic.sortByDescending { it.first }
+		val ust = ic.take(maxOf(1, ic.size * 2 / 5))
+		val la = parlaklik(arka)
+		var yazi = if(ic.size < 4) (if(la > 128) Color.BLACK else Color.WHITE)
+			else Color.rgb(ust.sumOf { Color.red(it.second) } / ust.size, ust.sumOf { Color.green(it.second) } / ust.size, ust.sumOf { Color.blue(it.second) } / ust.size)
+		if(Math.abs(la - parlaklik(yazi)) < 100) yazi = if(la > 128) Color.rgb(20, 20, 20) else Color.WHITE
+
+		return Fon(arka or 0xFF000000.toInt(), yazi or 0xFF000000.toInt(), duz, if(duz) null else bulanikYama(x0, y0, x1, y1))
+	}
+
+	private fun parlaklik(c: Int): Double = Color.red(c) * 0.3 + Color.green(c) * 0.59 + Color.blue(c) * 0.11
+
+	/** Karışık zeminde: bölge çok küçültülüp büyütülür, İngilizce harfler okunmaz hale gelir ama zeminin renkleri kalır. */
+	private fun bulanikYama(x0: Int, y0: Int, x1: Int, y1: Int): Bitmap?
+	{
+		val w = x1 - x0 + 1; val h = y1 - y0 + 1
+		if(w < 4 || h < 4) return null
+		return try
+		{
+			val parca = Bitmap.createBitmap(kareB, x0, y0, w, h)
+			val kucuk = Bitmap.createScaledBitmap(parca, maxOf(2, w / 28), 2, true)
+			parca.recycle()
+			kucuk
+		}
+		catch(e: Exception) { null }
+	}
+
+	/** Kutunun 16x4 parlaklık izi: yerinde aynı yazı duruyor mu diye hızlı karşılaştırma için. */
+	private fun imzaAl(b: Bitmap, k: Rect): IntArray
+	{
+		val s = IntArray(64)
+		val x0 = k.left.coerceIn(0, KARE_G - 1); val x1 = k.right.coerceIn(x0, KARE_G - 1)
+		val y0 = k.top.coerceIn(0, KARE_Y - 1); val y1 = k.bottom.coerceIn(y0, KARE_Y - 1)
+		for(j in 0 until 4) for(i in 0 until 16)
+		{
+			val p = b.getPixel(x0 + (x1 - x0) * (2 * i + 1) / 32, y0 + (y1 - y0) * (2 * j + 1) / 8)
+			s[j * 16 + i] = (Color.red(p) * 30 + Color.green(p) * 59 + Color.blue(p) * 11) / 100
+		}
+		return s
+	}
+
+	/** Karşılaştırma yalnızca yazının harflerine düşen noktalarda yapılır: arkadaki dünya kıpırdasa da yazı yerindeyse çeviri kalır. */
+	private fun maskeYap(iz: IntArray, arka: Int): BooleanArray
+	{
+		val la = parlaklik(arka).toInt()
+		val m = BooleanArray(iz.size) { Math.abs(iz[it] - la) > 60 }
+		return if(m.count { it } >= 6) m else BooleanArray(iz.size) { true }
+	}
+
+	private fun imzaFark(a: IntArray, b: IntArray, m: BooleanArray): Int
+	{
+		var t = 0; var n = 0
+		for(i in a.indices) if(m[i]) { t += Math.abs(a[i] - b[i]); n++ }
+		return if(n == 0) 0 else t / n
 	}
 
 	private fun sayiAgirlikli(s: String): Boolean
@@ -385,59 +529,10 @@ class GoruntuOkuyucu(
 	private fun yayinla()
 	{
 		val liste = synchronized(ogeler) {
-			ogeler.values.filter { it.tr != null && Normal.norm(it.tr!!) != Normal.norm(it.kaynak) }
-				.map { KatmanView.EkranYazisi(it.kutu, it.tr!!, it.arka, it.yazi, it.ortali, it.yama, it.satir) }
+			ogeler.values.filter { it.tr != null && uygun(it) && Normal.norm(it.tr!!) != Normal.norm(it.kaynak) }
+				.map { KatmanView.EkranYazisi(it.kutu, it.tr!!, it.arka, it.yazi, false, it.yama, it.satir) }
 		}
 		katman.ekranGoster(liste)
-	}
-
-	/** Yazının arka fon rengi (kutunun hemen dışı) ve yazı rengi (içindeki arka fona en uzak pikseller). */
-	private fun renkler(k: Rect): Pair<Int, Int>
-	{
-		val pay = 3
-		val x0 = (k.left - pay).coerceIn(0, KARE_G - 1)
-		val x1 = (k.right + pay).coerceIn(0, KARE_G - 1)
-		val y0 = (k.top - pay).coerceIn(0, KARE_Y - 1)
-		val y1 = (k.bottom + pay).coerceIn(0, KARE_Y - 1)
-		var r = 0L; var g = 0L; var bl = 0L; var n = 0
-		val adim = maxOf(1, (x1 - x0) / 24)
-		var x = x0
-		while(x <= x1)
-		{
-			for(y in intArrayOf(y0, y1)) { val p = kare.getPixel(x, y); r += Color.red(p); g += Color.green(p); bl += Color.blue(p); n++ }
-			x += adim
-		}
-		for(y in y0..y1 step maxOf(1, (y1 - y0) / 6))
-			for(xx in intArrayOf(x0, x1)) { val p = kare.getPixel(xx, y); r += Color.red(p); g += Color.green(p); bl += Color.blue(p); n++ }
-		val arka = Color.rgb((r / n).toInt(), (g / n).toInt(), (bl / n).toInt())
-
-		val ic = ArrayList<Pair<Int, Int>>()
-		val ix0 = k.left.coerceIn(0, KARE_G - 1); val ix1 = k.right.coerceIn(ix0, KARE_G - 1)
-		val iy0 = k.top.coerceIn(0, KARE_Y - 1); val iy1 = k.bottom.coerceIn(iy0, KARE_Y - 1)
-		val ax = maxOf(1, (ix1 - ix0) / 30); val ay = maxOf(1, (iy1 - iy0) / 6)
-		var yy = iy0
-		while(yy <= iy1)
-		{
-			var xx = ix0
-			while(xx <= ix1)
-			{
-				val p = kare.getPixel(xx, yy)
-				val d = Math.abs(Color.red(p) - Color.red(arka)) + Math.abs(Color.green(p) - Color.green(arka)) + Math.abs(Color.blue(p) - Color.blue(arka))
-				ic.add(d to p)
-				xx += ax
-			}
-			yy += ay
-		}
-		ic.sortByDescending { it.first }
-		val ust = ic.take(maxOf(1, ic.size / 6))
-		var yazi = if(ust.isEmpty() || ust[0].first < 90)
-			(if(Color.red(arka) + Color.green(arka) + Color.blue(arka) > 380) Color.BLACK else Color.WHITE)
-		else Color.rgb(ust.sumOf { Color.red(it.second) } / ust.size, ust.sumOf { Color.green(it.second) } / ust.size, ust.sumOf { Color.blue(it.second) } / ust.size)
-		// okunurluk güvencesi
-		val la = Color.red(arka) * 0.3 + Color.green(arka) * 0.59 + Color.blue(arka) * 0.11
-		val ly = Color.red(yazi) * 0.3 + Color.green(yazi) * 0.59 + Color.blue(yazi) * 0.11
-		if(Math.abs(la - ly) < 90) yazi = if(la > 128) Color.BLACK else Color.WHITE
-		return (arka or 0xFF000000.toInt()) to yazi
 	}
 
 	private fun kucukResim(b: Bitmap): IntArray
