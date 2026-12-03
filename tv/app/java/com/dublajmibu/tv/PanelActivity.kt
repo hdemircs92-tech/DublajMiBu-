@@ -451,7 +451,8 @@ class PanelActivity : AppCompatActivity()
 			kesif.dispose()
 			ayarlar.sonKonsolKaydet(hedef, kayit.target.isPS5, kayit.id)
 			val bilgi = ConnectInfo(kayit.target.isPS5, hedef, kayit.rpRegistKey, kayit.rpKey, Preferences(this).videoProfile)
-			startActivity(Intent(this, OyunActivity::class.java).putExtra(StreamActivity.EXTRA_CONNECT_INFO, bilgi))
+			if(ayarlar.gorunumKipi == 3) seffafBaslat(bilgi)
+			else startActivity(Intent(this, OyunActivity::class.java).putExtra(StreamActivity.EXTRA_CONNECT_INFO, bilgi))
 		}
 		catch(e: Exception)
 		{
@@ -459,6 +460,30 @@ class PanelActivity : AppCompatActivity()
 			kesif.dispose()
 			Toast.makeText(this, "Bağlanılamadı: ${e.message}", Toast.LENGTH_LONG).show()
 		}
+	}
+
+	/** TV'nin kendi HDMI ekranını (PS5) açar, üstüne arkası görünen oyun penceremizi koyar. */
+	private fun seffafBaslat(bilgi: ConnectInfo)
+	{
+		val oyunNiyeti = Intent(this, SeffafOyunActivity::class.java)
+			.putExtra(StreamActivity.EXTRA_CONNECT_INFO, bilgi)
+			.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+		val yonetici = getSystemService(TV_INPUT_SERVICE) as? android.media.tv.TvInputManager
+		val girisler = try { yonetici?.tvInputList ?: emptyList() } catch(e: Exception) { emptyList<android.media.tv.TvInputInfo>() }
+		val hdmi = girisler.firstOrNull { it.id == ayarlar.hdmiGirisi } ?: girisler.firstOrNull { it.type == android.media.tv.TvInputInfo.TYPE_HDMI }
+		if(hdmi != null)
+		{
+			val hdmiNiyeti = Intent(Intent.ACTION_VIEW, android.media.tv.TvContract.buildChannelUriForPassthroughInput(hdmi.id))
+				.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+			try
+			{
+				startActivities(arrayOf(hdmiNiyeti, oyunNiyeti))
+				return
+			}
+			catch(e: Exception) { }
+		}
+		Toast.makeText(this, "TV'nin HDMI ekranı açılamadı. Kumandadan PS5'in bağlı olduğu kaynağa geç.", Toast.LENGTH_LONG).show()
+		startActivity(oyunNiyeti)
 	}
 
 	// ---------------------------------------------------------------- önizleme
@@ -556,7 +581,7 @@ class PanelActivity : AppCompatActivity()
 		ekle(Satir("Hazır çeviride olmayanları cihaz çevirsin", evetHayir, { if(ayarlar.cihazCevirmeni) 1 else 0 }, { ayarlar.cihazCevirmeni = it == 1 }))
 
 		k.addView(baslik("Görüntü ve ses"))
-		ekle(Satir("Görüntü", { listOf("Otomatik (önce HDMI)", "HDMI (PS5'in kendi görüntüsü)", "Remote Play görüntüsü") },
+		ekle(Satir("Görüntü", { listOf("Otomatik (önce HDMI)", "HDMI (uygulamanın içinde)", "Remote Play görüntüsü", "HDMI üstüne şeffaf katman (deneysel)") },
 			{ ayarlar.gorunumKipi }, { ayarlar.gorunumKipi = it }))
 		ekle(Satir("HDMI kipinde ses", { listOf("TV'nin HDMI sesi (önerilen)", "Remote Play sesi") }, { ayarlar.hdmiSesKaynagi }, { ayarlar.hdmiSesKaynagi = it }))
 		ekle(Satir("Remote Play kalitesi", { listOf("720p (zayıf Wi-Fi)", "1080p (daha net okuma)") }, { ayarlar.cozunurluk }, {

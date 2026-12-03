@@ -38,9 +38,12 @@ import com.metallic.chiaki.stream.StreamViewModel
 
 /** Oyun ekranı. PS5'e Remote Play ile bağlanır. Görüntü mümkünse TV'nin HDMI girişinden (PS5'in kendi kalitesi) gösterilir;
  *  Remote Play görüntüsü yalnız okumak için kullanılır. TV HDMI'ı uygulamaya vermezse Remote Play görüntüsüyle oynanır. */
-class OyunActivity : AppCompatActivity()
+open class OyunActivity : AppCompatActivity()
 {
 	companion object { private const val TAG = "DmbOyun" }
+
+	/** Şeffaf katman kipi: TV'nin kendi HDMI ekranının üstünde, arkası görünen pencere (SeffafOyunActivity). */
+	protected open val seffaf: Boolean = false
 
 	private lateinit var ayarlar: Ayarlar
 	private lateinit var viewModel: StreamViewModel
@@ -73,7 +76,8 @@ class OyunActivity : AppCompatActivity()
 			it.hide(WindowInsetsCompat.Type.systemBars())
 		}
 
-		kok = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+		kok = FrameLayout(this).apply { setBackgroundColor(if(seffaf) Color.TRANSPARENT else Color.BLACK) }
+		if(seffaf) window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
 		akis = TextureView(this)
 		katman = KatmanView(this)
 		durum = TextView(this).apply {
@@ -129,7 +133,7 @@ class OyunActivity : AppCompatActivity()
 		when(ayarlar.gorunumKipi)
 		{
 			2 -> akisKipi(null)
-			else -> hdmiDene()
+			else -> if(seffaf) seffafKip() else hdmiDene()
 		}
 	}
 
@@ -152,7 +156,7 @@ class OyunActivity : AppCompatActivity()
 		tvView = tv
 		kok.addView(tv, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 		// Remote Play görüntüsü yalnız okunur: köşede 2 piksel (çizilmeye devam etsin diye görünür kalır)
-		akis.layoutParams = FrameLayout.LayoutParams(2, 2, Gravity.BOTTOM or Gravity.END)
+		gizliAkis()
 		hdmiKipi = true
 		sesAyarla()
 		tv.setCallback(object : TvView.TvInputCallback()
@@ -176,6 +180,33 @@ class OyunActivity : AppCompatActivity()
 	}
 
 	private val hdmiZamanAsimi = Runnable { sonrakiHdmi() }
+
+	/** Remote Play görüntüsü tam boy ama neredeyse görünmez çizilir: küçücük bir görünüm bazı TV'lerde hiç güncellenmiyor. */
+	private fun gizliAkis()
+	{
+		akis.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+		akis.alpha = 0.004f
+	}
+
+	private fun seffafKip()
+	{
+		hdmiKipi = true
+		gizliAkis()
+		sesAyarla()
+	}
+
+	/** HDMI kipinde Remote Play görüntüsü belli sürede gelmezse takılı kalınmaz: Remote Play görüntüsüne geçilir. */
+	private val kareZamanAsimi = Runnable {
+		if(!kareGeldi && hdmiKipi)
+		{
+			if(seffaf)
+			{
+				durum.text = "Remote Play görüntüsü gelmedi. Panelde Görüntü: 'Remote Play görüntüsü' seçeneğini kullan."
+				durum.visibility = View.VISIBLE
+			}
+			else akisKipi("HDMI ile birlikte Remote Play görüntüsü alınamadı. Remote Play görüntüsüyle oynuyorsun.")
+		}
+	}
 
 	private fun hdmiAc()
 	{
@@ -215,6 +246,7 @@ class OyunActivity : AppCompatActivity()
 		tvView?.let { try { it.reset() } catch(e: Exception) { }; kok.removeView(it) }
 		tvView = null
 		akis.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER)
+		akis.alpha = 1f
 		sesAyarla()
 		if(mesaj != null) bilgi(mesaj, 6000)
 	}
@@ -257,7 +289,12 @@ class OyunActivity : AppCompatActivity()
 		when(s)
 		{
 			is StreamStateConnecting -> if(!kareGeldi) { durum.text = "PS5'e bağlanılıyor..."; durum.visibility = View.VISIBLE }
-			is StreamStateConnected -> if(!kareGeldi) durum.text = "Bağlandı, görüntü bekleniyor..."
+			is StreamStateConnected -> if(!kareGeldi)
+			{
+				durum.text = "Bağlandı, görüntü bekleniyor..."
+				el.removeCallbacks(kareZamanAsimi)
+				el.postDelayed(kareZamanAsimi, 8000)
+			}
 			is StreamStateQuit ->
 			{
 				okuyucu?.durdur()
