@@ -94,6 +94,13 @@ degistir(m, """        <activity
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|navigation" />
 
         <activity
+            android:name="com.dublajmibu.tv.SeffafOyunActivity"
+            android:theme="@style/DmbSeffafTema"
+            android:taskAffinity="com.dublajmibu.tv.katman"
+            android:launchMode="singleTask"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|navigation" />
+
+        <activity
             android:name="com.dublajmibu.tv.QrGirisActivity"
             android:theme="@style/DmbTema"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|navigation" />
