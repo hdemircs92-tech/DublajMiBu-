@@ -22,6 +22,14 @@
         <item name="android:windowFullscreen">true</item>
     </style>
 
+    <style name="DmbSeffafTema" parent="DmbTema">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
     <style name="DmbDiyalog" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog">
         <item name="colorPrimary">@color/dmb_mavi</item>
         <item name="colorSurface">#161C2C</item>
