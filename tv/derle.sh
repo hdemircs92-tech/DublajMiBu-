@@ -3,6 +3,14 @@
 set -euo pipefail
 CHIAKI_COMMIT=43728af2e639fecb8a7af1cd68c29820a40de973
 KOK="$(pwd)"
+set -x
+# GitHub'ın makinesinde Java 17 ve Android SDK hazır kurulu gelir
+export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+java -version
+which sdkmanager
 
 echo "== 1/6 chiaki-ng indiriliyor"
 rm -rf chiaki
