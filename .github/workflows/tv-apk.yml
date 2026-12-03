@@ -22,7 +22,7 @@ jobs:
 
       - name: Derle (bütün adımlar tv/derle.sh içinde)
         env:
-          IMZA_SIFRESI: ${{ secrets.IMZA_SIFRESI }}
+          IMZA_SIFRESI: ${{ secrets.IMZA_SIFRESI || secrets.DUBLAJMIBU }}
         run: |
           set -o pipefail
           bash tv/derle.sh 2>&1 | tee "$RUNNER_TEMP/derleme.log"
