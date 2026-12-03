@@ -34,11 +34,14 @@ python3 tv/patch/ikonlar.py "$RUNNER_TEMP/montserrat.ttf" chiaki/android/app/src
 
 echo "== 4/6 imza"
 P12_SIFRE=$(openssl rand -hex 16)
-if [ -z "${IMZA_SIFRESI:-}" ]; then
-  echo "UYARI: IMZA_SIFRESI yok, geçici imza kullanılıyor"
-  export IMZA_SIFRESI=$(openssl rand -hex 24)
+set +x
+IMZA_SIFRESI="${IMZA_SIFRESI:-}"
+if [ ${#IMZA_SIFRESI} -lt 8 ]; then
+  echo "YAMA HATASI: imza şifresi (IMZA_SIFRESI) yok ya da 8 karakterden kısa. Geçici imzayla derlenmez: güncellemeler bozulur."
+  exit 1
 fi
 python3 tv/patch/imza.py "$RUNNER_TEMP/dmb.p12" "$P12_SIFRE"
+set -x
 {
   echo "sdk.dir=$ANDROID_HOME"
   echo "chiakiKeystore=$RUNNER_TEMP/dmb.p12"
