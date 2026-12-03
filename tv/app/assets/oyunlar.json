@@ -1,0 +1,27 @@
+{
+  "surum": 1,
+  "marka": {
+    "ad": "Dublaj Mı Bu?",
+    "logo": "https://raw.githubusercontent.com/hdemircs92-tech/DublajMiBu-/main/tv/marka/logo.png",
+    "youtube": "https://www.youtube.com/@dublajmibu",
+    "abone": "https://www.youtube.com/@dublajmibu?sub_confirmation=1"
+  },
+  "oyunlar": [
+    {
+      "id": "gta6",
+      "ad": "Grand Theft Auto VI",
+      "kisa": "GTA VI",
+      "aciklama": "Hikâye diyalogları, görevler, menüler ve telefon",
+      "renk": "#FF3FA4",
+      "kapak": "https://raw.githubusercontent.com/hdemircs92-tech/DublajMiBu-/main/tv/marka/gta6_kapak.jpg",
+      "veri_url": "https://github.com/hdemircs92-tech/DublajMiBu-/releases/download/tv-veri-gta6/gta6_tv.zip",
+      "veri_surum": "1",
+      "veri_boyut_mb": 0,
+      "okuma": {
+        "altyazi_bolgesi": [0.12, 0.78, 0.88, 0.985],
+        "altyazi_araligi_ms": 110,
+        "ekran_araligi_ms": 350
+      }
+    }
+  ]
+}
