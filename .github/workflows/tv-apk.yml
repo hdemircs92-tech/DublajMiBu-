@@ -1,4 +1,4 @@
-name: APK derle
+name: TV APK derle
 
 on:
   push:
@@ -13,22 +13,12 @@ concurrency:
   group: tv-apk
   cancel-in-progress: true
 
-env:
-  CHIAKI_COMMIT: 43728af2e639fecb8a7af1cd68c29820a40de973
-
 jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-
-      - name: chiaki-ng indir
-        run: |
-          git clone https://github.com/streetpea/chiaki-ng chiaki
-          cd chiaki
-          git checkout "$CHIAKI_COMMIT"
-          git submodule update --init --depth 1 third-party/nanopb third-party/jerasure third-party/gf-complete android/app/src/main/cpp/oboe
 
       - uses: actions/setup-java@v4
         with:
@@ -37,53 +27,14 @@ jobs:
 
       - uses: android-actions/setup-android@v3
 
-      - name: NDK ve CMake
-        run: sdkmanager --install "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0" > /dev/null
-
-      - name: Dublaj Mı Bu? eklerini uygula
-        run: |
-          python3 tv/patch/apply.py chiaki
-          pip install --quiet pillow
-          curl -sSL -o "$RUNNER_TEMP/montserrat.ttf" "https://github.com/google/fonts/raw/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf"
-          python3 tv/patch/ikonlar.py "$RUNNER_TEMP/montserrat.ttf" chiaki/android/app/src/main/res/drawable-nodpi
-          ls -la chiaki/android/app/src/main/res/drawable-nodpi
-
-      - name: İmza
+      - name: Derle (bütün adımlar tv/derle.sh içinde)
         env:
           IMZA_SIFRESI: ${{ secrets.IMZA_SIFRESI }}
         run: |
-          pip install --quiet cryptography
-          P12_SIFRE=$(openssl rand -hex 16)
-          if [ -z "$IMZA_SIFRESI" ]; then
-            echo "::warning::IMZA_SIFRESI gizli değeri yok: bu derleme geçici imzayla yapılıyor (sonraki sürüm üstüne kurulamaz)."
-            export IMZA_SIFRESI=$(openssl rand -hex 24)
-            echo "GECICI_IMZA=1" >> $GITHUB_ENV
-          fi
-          python3 tv/patch/imza.py "$RUNNER_TEMP/dmb.p12" "$P12_SIFRE"
-          {
-            echo "sdk.dir=$ANDROID_HOME"
-            echo "chiakiKeystore=$RUNNER_TEMP/dmb.p12"
-            echo "chiakiKeystorePW=$P12_SIFRE"
-            echo "chiakiKeyAlias=dmb"
-            echo "chiakiKeyPW=$P12_SIFRE"
-          } > chiaki/android/local.properties
-
-      - name: Derle
-        id: derle
-        working-directory: chiaki/android
-        run: |
-          chmod +x gradlew
           set -o pipefail
-          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/derleme.log"
-
-      - name: APK hazırla
-        run: |
-          KOD=$(python3 -c "import json;print(json.load(open('tv/surum.json'))['kod'])")
-          AD=$(python3 -c "import json;print(json.load(open('tv/surum.json'))['ad'])")
-          mkdir -p cikti
-          cp chiaki/android/app/build/outputs/apk/release/*.apk "cikti/DublajMiBu-TV.apk"
-          echo "KOD=$KOD" >> $GITHUB_ENV
-          echo "AD=$AD" >> $GITHUB_ENV
+          bash tv/derle.sh 2>&1 | tee "$RUNNER_TEMP/derleme.log"
+          echo "KOD=$(python3 -c "import json;print(json.load(open('tv/surum.json'))['kod'])")" >> $GITHUB_ENV
+          echo "AD=$(python3 -c "import json;print(json.load(open('tv/surum.json'))['ad'])")" >> $GITHUB_ENV
 
       - name: Beta yayını
         uses: softprops/action-gh-release@v2
@@ -100,14 +51,16 @@ jobs:
       - name: Hata günlüğünü kaydet
         if: failure()
         run: |
+          mkdir -p "$RUNNER_TEMP/g"
+          cp "$RUNNER_TEMP/derleme.log" "$RUNNER_TEMP/g/son.log" 2>/dev/null || echo "derleme.log yok: hata derlemeden önce (kurulum adımlarında)" > "$RUNNER_TEMP/g/son.log"
+          grep -n -E "^e: |error:|ERROR|FAILED|What went wrong|YAMA HATASI|Traceback" -A4 "$RUNNER_TEMP/g/son.log" | head -n 400 > "$RUNNER_TEMP/g/hatalar.log" || true
+          tail -n 300 "$RUNNER_TEMP/g/son.log" > "$RUNNER_TEMP/g/son300.log"
+          echo "${GITHUB_SHA}" > "$RUNNER_TEMP/g/commit.txt"
+          cd "$RUNNER_TEMP/g"
+          git init -q
           git config user.name "dmb-ci"
           git config user.email "ci@dublajmibu.local"
-          git checkout -B tv-ci-log
-          git rm -r -q --cached . || true
-          mkdir -p gunluk
-          tail -n 400 "$RUNNER_TEMP/derleme.log" > gunluk/son.log 2>/dev/null || echo "derleme.log yok (derlemeden önce hata)" > gunluk/son.log
-          grep -n -E "^e: |error:|FAILED|What went wrong" -A3 "$RUNNER_TEMP/derleme.log" | head -n 300 > gunluk/hatalar.log 2>/dev/null || true
-          echo "${GITHUB_SHA}" > gunluk/commit.txt
-          git add -f gunluk
+          git checkout -q -b tv-ci-log
+          git add -A
           git commit -q -m "derleme günlüğü ${GITHUB_SHA}"
-          git push -f origin tv-ci-log
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" tv-ci-log
