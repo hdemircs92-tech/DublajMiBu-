@@ -33,7 +33,7 @@ class Ayarlar(context: Context)
 	// ---- Görüntü ----
 	/** 0 = otomatik (önce HDMI, olmazsa Remote Play görüntüsü), 1 = her zaman HDMI, 2 = her zaman Remote Play görüntüsü */
 	var gorunumKipi: Int
-		get() = sp.getInt("gorunum_kipi", 0)
+		get() = sp.getInt("gorunum_kipi", 3)
 		set(v) = sp.edit().putInt("gorunum_kipi", v).apply()
 
 	/** Seçilen HDMI girişinin kimliği (boşsa görüntü gelen ilk HDMI girişi bulunur) */

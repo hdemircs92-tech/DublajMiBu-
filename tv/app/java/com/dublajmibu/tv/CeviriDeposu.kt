@@ -183,6 +183,43 @@ class CeviriDeposu(private val context: Context, oyunId: String)
 		return s
 	}
 
+	/** Birçok yazıyı tek çağrıda çevirir: satır satır birleştirilir, çeviri yine satırlara bölünür. Tutmazsa tek tek. */
+	suspend fun cevirToplu(metinler: List<String>): List<String?>
+	{
+		val sonuc = MutableList<String?>(metinler.size) { hemenBul(metinler[it])?.tr }
+		val c = cevirmen ?: return sonuc
+		if(!cevirmenHazir) return sonuc
+		val eksik = sonuc.indices.filter { sonuc[it] == null }
+		if(eksik.isEmpty()) return sonuc
+		for(parca in eksik.chunked(20))
+		{
+			val girdi = parca.joinToString("\n") { metinler[it].replace('\n', ' ').trim() }
+			val cikti = withTimeoutOrNull(4000) { try { c.translate(girdi).await() } catch(e: Exception) { null } }
+			val satirlar = cikti?.split('\n')?.map { it.trim() }
+			if(satirlar != null && satirlar.size == parca.size)
+			{
+				parca.forEachIndexed { j, i ->
+					val tr = satirlar[j]
+					if(tr.isNotBlank())
+					{
+						sonuc[i] = tr
+						ogren(metinler[i], tr)
+					}
+				}
+			}
+			else for(i in parca.take(8)) sonuc[i] = cevir(metinler[i], 1500)?.tr
+		}
+		return sonuc
+	}
+
+	private fun ogren(metin: String, tr: String)
+	{
+		val n = Normal.norm(metin)
+		try { ogrenilen.insertWithOnConflict("ogren", null, ContentValues().apply { put("n", n); put("tr", tr) }, SQLiteDatabase.CONFLICT_REPLACE) } catch(e: Exception) { }
+		onbellek.put(n, Sonuc(tr, 2))
+		olmayan.remove(n)
+	}
+
 	fun kapat()
 	{
 		try { cevirmen?.close() } catch(e: Exception) { }

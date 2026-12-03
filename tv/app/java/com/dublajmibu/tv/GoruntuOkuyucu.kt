@@ -267,6 +267,7 @@ class GoruntuOkuyucu(
 		}
 		}
 		yayinla()
+		eksikleriCevir()
 	}
 
 	private fun paragrafMi(s: List<Text.Line>): Boolean
@@ -281,8 +282,21 @@ class GoruntuOkuyucu(
 		return hizali && dolu && uzun
 	}
 
-	private fun ogeIsle(metin: String, kutu: Rect, gorulen: HashSet<String>, ortali: Boolean)
+	/** Oyun simgeleri OCR'da harf gibi okunur ("S Sokak yarışı", "BH Halifax", "Marker o"): baştaki ve sondaki bu kırıntılar atılır. */
+	private val izinliKisa = setOf("A", "I", "OK", "TV", "UP", "GO", "NO", "VI", "X")
+	private fun simgeTemizle(m: String): String
 	{
+		val k = m.trim().split(Regex("\\s+")).toMutableList()
+		while(k.size >= 2 && k[0].length <= 2 && k[0] !in izinliKisa && (k[1].firstOrNull()?.isUpperCase() == true || k[0].none { it.isLetter() }))
+			k.removeAt(0)
+		while(k.size >= 3 && k.last().length <= 2 && k.last().uppercase() !in izinliKisa)
+			k.removeAt(k.size - 1)
+		return k.joinToString(" ")
+	}
+
+	private fun ogeIsle(metin_: String, kutu: Rect, gorulen: HashSet<String>, ortali: Boolean)
+	{
+		val metin = simgeTemizle(metin_)
 		val n = Normal.norm(metin)
 		if(n.length < 3 || n.count { it.isLetter() } < 3) return
 		if(sayiAgirlikli(metin)) return
@@ -299,17 +313,22 @@ class GoruntuOkuyucu(
 		val hazir = depo.hemenBul(metin)?.tr
 		val oge = Ogeler(r, metin, hazir, arka, yazi, 0, ortali)
 		ogeler[n] = oge
-		if(hazir == null && ayarlar.cihazCevirmeni && cevriliyor.add(n))
-		{
-			kapsam.launch {
-				val tr = depo.cevir(metin)?.tr
-				cevriliyor.remove(n)
-				if(tr != null)
-				{
-					synchronized(ogeler) { ogeler[n]?.tr = tr }
-					yayinla()
-				}
-			}
+	}
+
+	/** Hazır veride olmayan bütün yazılar tek seferde çevrilir (tek tek sıraya girip 20 sn beklemesin). */
+	private fun eksikleriCevir()
+	{
+		if(!ayarlar.cihazCevirmeni) return
+		val eksik = synchronized(ogeler) {
+			ogeler.entries.filter { it.value.tr == null && it.key !in cevriliyor }.map { it.key to it.value.kaynak }
+		}
+		if(eksik.isEmpty()) return
+		eksik.forEach { cevriliyor.add(it.first) }
+		kapsam.launch {
+			val sonuc = depo.cevirToplu(eksik.map { it.second })
+			synchronized(ogeler) { eksik.forEachIndexed { i, (n, _) -> sonuc.getOrNull(i)?.let { ogeler[n]?.tr = it } } }
+			eksik.forEach { cevriliyor.remove(it.first) }
+			yayinla()
 		}
 	}
 

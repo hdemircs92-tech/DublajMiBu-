@@ -581,7 +581,7 @@ class PanelActivity : AppCompatActivity()
 		ekle(Satir("Hazır çeviride olmayanları cihaz çevirsin", evetHayir, { if(ayarlar.cihazCevirmeni) 1 else 0 }, { ayarlar.cihazCevirmeni = it == 1 }))
 
 		k.addView(baslik("Görüntü ve ses"))
-		ekle(Satir("Görüntü", { listOf("Otomatik (önce HDMI)", "HDMI (uygulamanın içinde)", "Remote Play görüntüsü", "HDMI üstüne şeffaf katman (deneysel)") },
+		ekle(Satir("Görüntü", { listOf("Otomatik (önce HDMI)", "HDMI (uygulamanın içinde)", "Remote Play görüntüsü", "HDMI 4K üstüne katman (önerilen)") },
 			{ ayarlar.gorunumKipi }, { ayarlar.gorunumKipi = it }))
 		ekle(Satir("HDMI kipinde ses", { listOf("TV'nin HDMI sesi (önerilen)", "Remote Play sesi") }, { ayarlar.hdmiSesKaynagi }, { ayarlar.hdmiSesKaynagi = it }))
 		ekle(Satir("Remote Play kalitesi", { listOf("720p (zayıf Wi-Fi)", "1080p (daha net okuma)") }, { ayarlar.cozunurluk }, {
