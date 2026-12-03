@@ -94,6 +94,11 @@ degistir(m, """        <activity
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|navigation" />
 
         <activity
+            android:name="com.dublajmibu.tv.QrGirisActivity"
+            android:theme="@style/DmbTema"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|navigation" />
+
+        <activity
             android:name="com.dublajmibu.tv.PsnGirisActivity"
             android:theme="@style/DmbTema"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|navigation" />""")
