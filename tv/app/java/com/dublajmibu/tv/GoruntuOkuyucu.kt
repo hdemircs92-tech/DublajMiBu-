@@ -51,7 +51,7 @@ class GoruntuOkuyucu(
 	private var bosSayac = 0
 	@Volatile private var bekleyenAnahtar: String? = null
 	private var bolgePiks = IntArray(0)
-	private var sonIzgara: BooleanArray? = null
+	private var sonIzgara: IntArray? = null
 	@Volatile private var altyaziOkunuyor = false
 	@Volatile private var sonAltyaziOkuma = 0L
 
@@ -155,7 +155,7 @@ class GoruntuOkuyucu(
 			if(!kareVar) { delay(200); continue }
 			// altyazı önceliklidir: altyazı okunurken ya da yeni okunduysa ekran taraması biraz bekler
 			var bekleme = 0
-			while(bekleme < 12 && (altyaziOkunuyor || SystemClock.elapsedRealtime() - sonAltyaziOkuma < 350)) { delay(80); bekleme++ }
+			while(bekleme < 12 && altyaziOkunuyor) { delay(40); bekleme++ }
 			val bas = SystemClock.elapsedRealtime()
 			try
 			{
@@ -185,7 +185,7 @@ class GoruntuOkuyucu(
 		if(bolgePiks.size != bw * bh) bolgePiks = IntArray(bw * bh)
 		kare.getPixels(bolgePiks, 0, bw, bSol, bUst, bw, bh)
 		val gx = (bw + IZ_X - 1) / IZ_X; val gy = (bh + IZ_Y - 1) / IZ_Y
-		val izgara = BooleanArray(gx * gy)
+		val izgara = IntArray(gx * gy)
 		var dolu = 0
 		var mx0 = Int.MAX_VALUE; var my0 = Int.MAX_VALUE; var mx1 = -1; var my1 = -1
 		for(j in 0 until gy) for(i in 0 until gx)
@@ -205,7 +205,7 @@ class GoruntuOkuyucu(
 			}
 			if(parlak >= 2)
 			{
-				izgara[j * gx + i] = true; dolu++
+				izgara[j * gx + i] = parlak; dolu++
 				if(i < mx0) mx0 = i; if(i > mx1) mx1 = i
 				if(j < my0) my0 = j; if(j > my1) my1 = j
 			}
@@ -223,12 +223,15 @@ class GoruntuOkuyucu(
 			return
 		}
 		bosSayac = 0
+		// Değişim: birkaç hücrede parlak piksel sayısı belirgin değiştiyse okunur; ayrıca en geç 500 ms'de bir yine okunur
+		// (aydınlık zeminde yeni çıkan altyazı da kaçmasın).
 		val onceki = sonIzgara
-		if(onceki != null && onceki.size == izgara.size)
+		val simdiZ = SystemClock.elapsedRealtime()
+		if(onceki != null && onceki.size == izgara.size && simdiZ - sonAltyaziOkuma < 500)
 		{
 			var farkli = 0
-			for(k in izgara.indices) if(izgara[k] != onceki[k]) farkli++
-			if(farkli * 100 / dolu < 12) return
+			for(k in izgara.indices) if(Math.abs(izgara[k] - onceki[k]) >= 3) farkli++
+			if(farkli < 3) return
 		}
 		sonIzgara = izgara
 
@@ -362,7 +365,7 @@ class GoruntuOkuyucu(
 				{
 					val o = it_.next()
 					val d = imzaFark(o.imza, imzaAl(kare, o.pk), o.maske)
-					if(d > 28) { if(++o.degisti >= 2) { it_.remove(); degisti = true } }
+					if(d > 30) { if(++o.degisti >= 2) { it_.remove(); degisti = true } }
 					else o.degisti = 0
 				}
 			}
@@ -561,16 +564,22 @@ class GoruntuOkuyucu(
 		catch(e: Exception) { null }
 	}
 
-	/** Kutunun 16x4 parlaklık izi: yerinde aynı yazı duruyor mu diye hızlı karşılaştırma için. */
+	/** Kutunun 8x2 hücrelik ortalama parlaklık izi. Hücre ortalaması, yazı birkaç piksel kaysa (telefon elde sallanıyor)
+	 *  pek değişmez; ama yazı kalkınca (telefon kapandı, menü değişti) belirgin değişir. */
 	private fun imzaAl(b: Bitmap, k: Rect): IntArray
 	{
-		val s = IntArray(64)
+		val s = IntArray(16)
 		val x0 = k.left.coerceIn(0, KARE_G - 1); val x1 = k.right.coerceIn(x0, KARE_G - 1)
 		val y0 = k.top.coerceIn(0, KARE_Y - 1); val y1 = k.bottom.coerceIn(y0, KARE_Y - 1)
-		for(j in 0 until 4) for(i in 0 until 16)
+		for(j in 0 until 2) for(i in 0 until 8)
 		{
-			val p = b.getPixel(x0 + (x1 - x0) * (2 * i + 1) / 32, y0 + (y1 - y0) * (2 * j + 1) / 8)
-			s[j * 16 + i] = (Color.red(p) * 30 + Color.green(p) * 59 + Color.blue(p) * 11) / 100
+			var t = 0
+			for(v in 0 until 4) for(u in 0 until 6)
+			{
+				val p = b.getPixel(x0 + (x1 - x0) * (i * 6 + u) / 48, y0 + (y1 - y0) * (j * 4 + v) / 8)
+				t += (Color.red(p) * 30 + Color.green(p) * 59 + Color.blue(p) * 11) / 100
+			}
+			s[j * 8 + i] = t / 24
 		}
 		return s
 	}
@@ -578,9 +587,7 @@ class GoruntuOkuyucu(
 	/** Karşılaştırma yalnızca yazının harflerine düşen noktalarda yapılır: arkadaki dünya kıpırdasa da yazı yerindeyse çeviri kalır. */
 	private fun maskeYap(iz: IntArray, arka: Int): BooleanArray
 	{
-		val la = parlaklik(arka).toInt()
-		val m = BooleanArray(iz.size) { Math.abs(iz[it] - la) > 60 }
-		return if(m.count { it } >= 6) m else BooleanArray(iz.size) { true }
+		return BooleanArray(iz.size) { true }
 	}
 
 	private fun imzaFark(a: IntArray, b: IntArray, m: BooleanArray): Int
