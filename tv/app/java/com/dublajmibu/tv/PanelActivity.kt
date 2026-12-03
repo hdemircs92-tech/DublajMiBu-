@@ -282,9 +282,9 @@ class PanelActivity : AppCompatActivity()
 	{
 		MaterialAlertDialogBuilder(this)
 			.setTitle("1. adım: PlayStation girişi")
-			.setMessage("Remote Play için PlayStation hesabınla bir kez giriş yapman gerekiyor. Giriş Sony'nin kendi sayfasında olur; şifren bu uygulamaya gelmez.")
-			.setPositiveButton("Giriş yap") { _, _ -> psnGiris.launch(Intent(this, PsnGirisActivity::class.java)) }
-			.setNeutralButton("Kimliği elle gir") { _, _ -> kimlikElleGir() }
+			.setMessage("Remote Play için PlayStation hesabınla bir kez giriş yapman gerekiyor. En kolayı telefonla: TV'de çıkan QR kodu okut, girişi telefonda yap. Giriş Sony'nin kendi sayfasında olur; şifren bu uygulamaya gelmez.")
+			.setPositiveButton("Telefonla giriş (QR)") { _, _ -> psnGiris.launch(Intent(this, QrGirisActivity::class.java)) }
+			.setNeutralButton("TV'de giriş") { _, _ -> psnGiris.launch(Intent(this, PsnGirisActivity::class.java)) }
 			.setNegativeButton("Vazgeç", null)
 			.show()
 	}
