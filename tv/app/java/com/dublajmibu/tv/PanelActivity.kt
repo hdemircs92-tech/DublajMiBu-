@@ -284,6 +284,30 @@ class PanelActivity : AppCompatActivity()
 			.setTitle("1. adım: PlayStation girişi")
 			.setMessage("Remote Play için PlayStation hesabınla bir kez giriş yapman gerekiyor. Giriş Sony'nin kendi sayfasında olur; şifren bu uygulamaya gelmez.")
 			.setPositiveButton("Giriş yap") { _, _ -> psnGiris.launch(Intent(this, PsnGirisActivity::class.java)) }
+			.setNeutralButton("Kimliği elle gir") { _, _ -> kimlikElleGir() }
+			.setNegativeButton("Vazgeç", null)
+			.show()
+	}
+
+	/** Giriş sayfası TV'de açılmazsa: PC'deki PSN_HESAP_KIMLIGI.bat'ın verdiği 12 karakterlik kimlik elle yazılır. */
+	private fun kimlikElleGir()
+	{
+		val kutu = EditText(this).apply { hint = "Örnek: AbCdEfGhIjk="; setSingleLine(true) }
+		MaterialAlertDialogBuilder(this)
+			.setTitle("PlayStation hesap kimliği")
+			.setMessage("PC'de DublajMiBu klasöründeki PSN_HESAP_KIMLIGI.bat dosyasını çalıştır; ekranda çıkan 12 karakterlik kimliği buraya yaz (büyük/küçük harf önemli).")
+			.setView(kutu)
+			.setPositiveButton("Kaydet") { _, _ ->
+				val k = kutu.text.toString().trim()
+				val gecerli = try { android.util.Base64.decode(k, android.util.Base64.DEFAULT).size == 8 } catch(e: Exception) { false }
+				if(!gecerli) Toast.makeText(this, "Kimlik geçersiz görünüyor, yeniden dene.", Toast.LENGTH_LONG).show()
+				else
+				{
+					ayarlar.psnHesapId = k
+					konsolDurumunuYaz()
+					konsolListesiniAc()
+				}
+			}
 			.setNegativeButton("Vazgeç", null)
 			.show()
 	}

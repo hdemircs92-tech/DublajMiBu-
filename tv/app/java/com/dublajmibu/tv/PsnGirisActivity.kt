@@ -61,14 +61,25 @@ class PsnGirisActivity : AppCompatActivity()
 		setContentView(kok)
 
 		CookieManager.getInstance().removeAllCookies(null)
+		CookieManager.getInstance().setAcceptCookie(true)
+		CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 		web.settings.javaScriptEnabled = true
 		web.settings.domStorageEnabled = true
+		web.settings.loadWithOverviewMode = true
+		web.settings.useWideViewPort = true
+		// Bazı TV'lerin eski tarayıcı kimliğini Sony'nin giriş sayfası reddediyor: masaüstü Chrome gibi görün
+		web.settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 		web.webViewClient = object : WebViewClient()
 		{
 			override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = yakala(request.url.toString())
 			@Deprecated("eski Android sürümleri için")
 			override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean = yakala(url)
 			override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) { yakala(url) }
+			override fun onReceivedError(view: WebView, request: android.webkit.WebResourceRequest, error: android.webkit.WebResourceError)
+			{
+				if(request.isForMainFrame && !bitti && !request.url.toString().startsWith(YONLENDIRME))
+					durum.text = "Sayfa açılamadı (${error.description}). Geri tuşuyla çıkıp 'Kimliği elle gir' yolunu kullanabilirsin."
+			}
 			override fun onPageFinished(view: WebView, url: String)
 			{
 				if(!bitti) durum.text = "PlayStation hesabınla giriş yap (kumandayla yazabilirsin). Şifren yalnız Sony'nin sayfasına gider."
