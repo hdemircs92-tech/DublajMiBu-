@@ -30,6 +30,8 @@ class GoruntuOkuyucu(
 		const val KARE_G = 1600
 		const val KARE_Y = 900
 		const val YAMA_PAYI = 4
+		private const val IZ_X = 16
+		private const val IZ_Y = 8
 		private val AD_DESENI = Regex("^\\s*([A-Z][A-Za-z'.\\-]{1,20}(?: [A-Z][A-Za-z'.\\-]{1,20}){0,2})\\s*:\\s*(.+)$")
 	}
 
@@ -48,6 +50,10 @@ class GoruntuOkuyucu(
 	@Volatile private var gosterilenAnahtar: String? = null
 	private var bosSayac = 0
 	@Volatile private var bekleyenAnahtar: String? = null
+	private var bolgePiks = IntArray(0)
+	private var sonIzgara: BooleanArray? = null
+	@Volatile private var altyaziOkunuyor = false
+	@Volatile private var sonAltyaziOkuma = 0L
 
 	// ---- ekran yazıları durumu ----
 	private class Ogeler(
@@ -106,6 +112,7 @@ class GoruntuOkuyucu(
 			var tAlt = 0L
 			try
 			{
+				if(ayarlar.ekranCevirisi) ekranDenetle()
 				if(ayarlar.altyaziCevirisi)
 				{
 					val t0 = SystemClock.elapsedRealtime()
@@ -117,14 +124,13 @@ class GoruntuOkuyucu(
 					gosterilenAnahtar = null
 					katman.altyaziGoster(emptyList(), null)
 				}
-				if(ayarlar.ekranCevirisi) ekranDenetle()
 			}
 			catch(e: CancellationException) { throw e }
 			catch(e: Exception) { Log.w(TAG, "altyazı okuma hatası", e) }
 
-			tAltSon = tAlt
+			if(tAlt > 30) tAltSon = tAlt
 			katman.tani = if(ayarlar.tanilamaAcik)
-				"kare ${tKare}ms  altyazı ${tAlt}ms  ekran ${tEkranSon}ms  hazır veri: ${depo.hazirVeriSayisi}  çevirmen: ${if(depo.cevirmenHazir) "hazır" else "iniyor"}"
+				"kare ${tKare}ms  altyazı ${tAltSon}ms  ekran ${tEkranSon}ms  hazır veri: ${depo.hazirVeriSayisi}  çevirmen: ${if(depo.cevirmenHazir) "hazır" else "iniyor"}"
 			else null
 			val bekle = oyun.altyaziAraligiMs - (SystemClock.elapsedRealtime() - bas)
 			if(bekle > 0) delay(bekle)
@@ -147,6 +153,9 @@ class GoruntuOkuyucu(
 				continue
 			}
 			if(!kareVar) { delay(200); continue }
+			// altyazı önceliklidir: altyazı okunurken ya da yeni okunduysa ekran taraması biraz bekler
+			var bekleme = 0
+			while(bekleme < 12 && (altyaziOkunuyor || SystemClock.elapsedRealtime() - sonAltyaziOkuma < 350)) { delay(80); bekleme++ }
 			val bas = SystemClock.elapsedRealtime()
 			try
 			{
@@ -166,12 +175,72 @@ class GoruntuOkuyucu(
 	private suspend fun altyaziOku()
 	{
 		val b = oyun.altyaziBolgesi
-		val sol = (b.sol * KARE_G).toInt().coerceIn(0, KARE_G - 2)
-		val ust = (b.ust * KARE_Y).toInt().coerceIn(0, KARE_Y - 2)
-		val sag = (b.sag * KARE_G).toInt().coerceIn(sol + 1, KARE_G)
-		val alt = (b.alt * KARE_Y).toInt().coerceIn(ust + 1, KARE_Y)
+		val bSol = (b.sol * KARE_G).toInt().coerceIn(0, KARE_G - 2)
+		val bUst = (b.ust * KARE_Y).toInt().coerceIn(0, KARE_Y - 2)
+		val bSag = (b.sag * KARE_G).toInt().coerceIn(bSol + 1, KARE_G)
+		val bAlt = (b.alt * KARE_Y).toInt().coerceIn(bUst + 1, KARE_Y)
+
+		// 1) Ucuz değişim denetimi: bölgedeki parlak (altyazı rengi) piksellerin ızgarası. Değişmediyse okuma yok.
+		val bw = bSag - bSol; val bh = bAlt - bUst
+		if(bolgePiks.size != bw * bh) bolgePiks = IntArray(bw * bh)
+		kare.getPixels(bolgePiks, 0, bw, bSol, bUst, bw, bh)
+		val gx = (bw + IZ_X - 1) / IZ_X; val gy = (bh + IZ_Y - 1) / IZ_Y
+		val izgara = BooleanArray(gx * gy)
+		var dolu = 0
+		var mx0 = Int.MAX_VALUE; var my0 = Int.MAX_VALUE; var mx1 = -1; var my1 = -1
+		for(j in 0 until gy) for(i in 0 until gx)
+		{
+			var parlak = 0
+			var y = j * IZ_Y + 1
+			while(y < minOf(bh, (j + 1) * IZ_Y))
+			{
+				var x = i * IZ_X + 1
+				while(x < minOf(bw, (i + 1) * IZ_X))
+				{
+					val p = bolgePiks[y * bw + x]
+					if(((p shr 16) and 0xFF) + ((p shr 8) and 0xFF) + (p and 0xFF) > 600) parlak++
+					x += 2
+				}
+				y += 2
+			}
+			if(parlak >= 2)
+			{
+				izgara[j * gx + i] = true; dolu++
+				if(i < mx0) mx0 = i; if(i > mx1) mx1 = i
+				if(j < my0) my0 = j; if(j > my1) my1 = j
+			}
+		}
+		if(dolu < 8)
+		{
+			// bölgede yazı yok: altyazı hemen kalkar
+			sonIzgara = null
+			if(gosterilenAnahtar != null && ++bosSayac >= 2)
+			{
+				gosterilenAnahtar = null
+				bekleyenAnahtar = null
+				katman.altyaziGoster(emptyList(), null)
+			}
+			return
+		}
+		bosSayac = 0
+		val onceki = sonIzgara
+		if(onceki != null && onceki.size == izgara.size)
+		{
+			var farkli = 0
+			for(k in izgara.indices) if(izgara[k] != onceki[k]) farkli++
+			if(farkli * 100 / dolu < 12) return
+		}
+		sonIzgara = izgara
+
+		// 2) Yalnızca yazının bulunduğu dar şerit okunur (küçük resim = hızlı okuma)
+		val sol = (bSol + mx0 * IZ_X - 14).coerceIn(bSol, bSag - 2)
+		val ust = (bUst + my0 * IZ_Y - 10).coerceIn(bUst, bAlt - 2)
+		val sag = (bSol + (mx1 + 1) * IZ_X + 14).coerceIn(sol + 2, bSag)
+		val alt = (bUst + (my1 + 1) * IZ_Y + 10).coerceIn(ust + 2, bAlt)
 		val parca = Bitmap.createBitmap(kare, sol, ust, sag - sol, alt - ust)
-		val sonuc = tanima.process(InputImage.fromBitmap(parca, 0)).await()
+		altyaziOkunuyor = true
+		val sonuc = try { tanima.process(InputImage.fromBitmap(parca, 0)).await() }
+			finally { altyaziOkunuyor = false; sonAltyaziOkuma = SystemClock.elapsedRealtime() }
 
 		data class S(val metin: String, val kutu: Rect)
 		val satirlar = ArrayList<S>()
@@ -186,7 +255,8 @@ class GoruntuOkuyucu(
 		parca.recycle()
 		if(satirlar.isEmpty())
 		{
-			if(gosterilenAnahtar != null && ++bosSayac >= 2)
+			// okundu ama altyazı yok (parlak zemin): eski çeviri hemen kalkar
+			if(gosterilenAnahtar != null)
 			{
 				gosterilenAnahtar = null
 				bekleyenAnahtar = null
@@ -359,7 +429,8 @@ class GoruntuOkuyucu(
 	private fun tabelaGibi(m: String): Boolean = m.any { it.isUpperCase() } && m.none { it.isLowerCase() }
 
 	/** Hazır veride olmayan yazı ancak oyun arayüzüne benziyorsa çevrilir: düz renkli zemin, yerinde duruyor, tabela değil. */
-	private fun uygun(o: Ogeler): Boolean = o.hazir || (o.duz && o.sabit >= 1 && !tabelaGibi(o.kaynak))
+	private fun uygun(o: Ogeler): Boolean =
+		o.hazir || (o.sabit >= 1 && !tabelaGibi(o.kaynak) && (o.duz || o.kaynak.trim().split(Regex("\\s+")).size >= 3))
 
 	private fun ogeIsle(metin_: String, kutu: Rect, gorulen: HashSet<String>, satir: Int)
 	{

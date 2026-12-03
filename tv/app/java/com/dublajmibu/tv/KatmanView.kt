@@ -123,7 +123,7 @@ class KatmanView(context: Context) : View(context)
 			kutuY = maxOf(kutuY, k.height() * h + h * 0.02f)
 			sol = (k.centerX() * w - kutuG / 2f).coerceIn(0f, maxOf(0f, w - kutuG))
 			ust = (k.centerY() * h - kutuY / 2f).coerceIn(0f, maxOf(0f, h - kutuY))
-			opak = maxOf(opak, 92)
+			opak = 100
 		}
 		else
 		{
