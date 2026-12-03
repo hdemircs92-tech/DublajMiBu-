@@ -16,7 +16,11 @@ echo "== 1/6 chiaki-ng indiriliyor"
 rm -rf chiaki
 git clone -q https://github.com/streetpea/chiaki-ng chiaki
 git -C chiaki checkout -q "$CHIAKI_COMMIT"
-git -C chiaki submodule update --init third-party/nanopb third-party/jerasure third-party/gf-complete android/app/src/main/cpp/oboe
+git -C chiaki submodule update --init third-party/nanopb third-party/jerasure third-party/gf-complete third-party/curl android/app/src/main/cpp/oboe
+sudo apt-get update -qq
+sudo apt-get install -y -qq protobuf-compiler > /dev/null
+python3 -m pip install --quiet 'protobuf>=5,<6'
+protoc --version
 
 echo "== 2/6 Android araçları"
 yes | sdkmanager --licenses > /dev/null 2>&1 || true
