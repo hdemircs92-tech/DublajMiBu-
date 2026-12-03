@@ -1,0 +1,61 @@
++ export JAVA_HOME=/usr/lib/jvm/temurin-17-jdk-amd64
++ JAVA_HOME=/usr/lib/jvm/temurin-17-jdk-amd64
++ export ANDROID_HOME=/usr/local/lib/android/sdk
++ ANDROID_HOME=/usr/local/lib/android/sdk
++ export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
++ ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
++ export PATH=/usr/lib/jvm/temurin-17-jdk-amd64/bin:/usr/local/lib/android/sdk/cmdline-tools/latest/bin:/snap/bin:/home/runner/.local/bin:/opt/pipx_bin:/home/runner/.cargo/bin:/home/runner/.config/composer/vendor/bin:/usr/local/.ghcup/bin:/home/runner/.dotnet/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
++ PATH=/usr/lib/jvm/temurin-17-jdk-amd64/bin:/usr/local/lib/android/sdk/cmdline-tools/latest/bin:/snap/bin:/home/runner/.local/bin:/opt/pipx_bin:/home/runner/.cargo/bin:/home/runner/.config/composer/vendor/bin:/usr/local/.ghcup/bin:/home/runner/.dotnet/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
++ java -version
+openjdk version "17.0.21.1" 2026-11-17
+OpenJDK Runtime Environment Temurin-17.0.21.1+2 (build 17.0.21.1+2)
+OpenJDK 64-Bit Server VM Temurin-17.0.21.1+2 (build 17.0.21.1+2, mixed mode, sharing)
++ which sdkmanager
+/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager
++ echo '== 1/6 chiaki-ng indiriliyor'
+== 1/6 chiaki-ng indiriliyor
++ rm -rf chiaki
++ git clone -q https://github.com/streetpea/chiaki-ng chiaki
++ git -C chiaki checkout -q 43728af2e639fecb8a7af1cd68c29820a40de973
++ git -C chiaki submodule update --init third-party/nanopb third-party/jerasure third-party/gf-complete third-party/curl android/app/src/main/cpp/oboe
+Submodule 'android/app/src/main/cpp/oboe' (https://github.com/google/oboe) registered for path 'android/app/src/main/cpp/oboe'
+Submodule 'third-party/curl' (https://github.com/curl/curl) registered for path 'third-party/curl'
+Submodule 'third-party/gf-complete' (https://github.com/streetpea/gf-complete.git) registered for path 'third-party/gf-complete'
+Submodule 'third-party/jerasure' (https://github.com/streetpea/jerasure.git) registered for path 'third-party/jerasure'
+Submodule 'third-party/nanopb' (https://github.com/nanopb/nanopb.git) registered for path 'third-party/nanopb'
+Cloning into '/home/runner/work/DublajMiBu-/DublajMiBu-/chiaki/android/app/src/main/cpp/oboe'...
+Cloning into '/home/runner/work/DublajMiBu-/DublajMiBu-/chiaki/third-party/curl'...
+Cloning into '/home/runner/work/DublajMiBu-/DublajMiBu-/chiaki/third-party/gf-complete'...
+Cloning into '/home/runner/work/DublajMiBu-/DublajMiBu-/chiaki/third-party/jerasure'...
+Cloning into '/home/runner/work/DublajMiBu-/DublajMiBu-/chiaki/third-party/nanopb'...
+Submodule path 'android/app/src/main/cpp/oboe': checked out '0ab5b12a5bc3630a3d6c83b20eed2a669ebf7a24'
+Submodule path 'third-party/curl': checked out '75a2079d5c28debb2eaa848ca9430f1fe0d7844c'
+Submodule path 'third-party/gf-complete': checked out 'fa54a4670a5705c84abf6c24b92b0cd479625478'
+Submodule path 'third-party/jerasure': checked out '505ccb4bc69eee8d7ea40a6089a056b99671134f'
+Submodule path 'third-party/nanopb': checked out '160d4f09e5fabb2b66aa2dea32d4f38ace2c4b3f'
++ sudo apt-get update -qq
++ sudo apt-get install -y -qq protobuf-compiler
+
+Running kernel seems to be up-to-date.
+
+Restarting services...
+
+Service restarts being deferred:
+ systemctl restart hosted-compute-agent.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
++ python3 -m pip install --quiet 'protobuf>=5,<6'
++ protoc --version
+libprotoc 3.21.12
++ echo '== 2/6 Android araçları'
+== 2/6 Android araçları
++ yes
++ sdkmanager --licenses
+yes: standard output: Broken pipe
++ true
++ sdkmanager --install 'ndk;28.2.13676358' 'cmake;3.22.1' 'platforms;android-35' 'build-tools;35.0.0'
+Warning: An error occurred while preparing SDK package NDK (Side by side) 28.2.13676358: Error reading Zip content from a SeekableByteChannel.
