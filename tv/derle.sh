@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Dublaj Mı Bu? TV: APK derleme betiği (GitHub Actions çalıştırır). Bütün çıktı derleme.log'a yazılır.
+set -euo pipefail
+CHIAKI_COMMIT=43728af2e639fecb8a7af1cd68c29820a40de973
+KOK="$(pwd)"
+
+echo "== 1/6 chiaki-ng indiriliyor"
+rm -rf chiaki
+git clone -q https://github.com/streetpea/chiaki-ng chiaki
+git -C chiaki checkout -q "$CHIAKI_COMMIT"
+git -C chiaki submodule update --init third-party/nanopb third-party/jerasure third-party/gf-complete android/app/src/main/cpp/oboe
+
+echo "== 2/6 Android araçları"
+yes | sdkmanager --licenses > /dev/null 2>&1 || true
+sdkmanager --install "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+
+echo "== 3/6 eklerimiz uygulanıyor"
+python3 tv/patch/apply.py chiaki
+python3 -m pip install --quiet pillow cryptography
+curl -fsSL -o "$RUNNER_TEMP/montserrat.ttf" "https://github.com/google/fonts/raw/main/ofl/montserrat/Montserrat%5Bwght%5D.ttf"
+python3 tv/patch/ikonlar.py "$RUNNER_TEMP/montserrat.ttf" chiaki/android/app/src/main/res/drawable-nodpi
+
+echo "== 4/6 imza"
+P12_SIFRE=$(openssl rand -hex 16)
+if [ -z "${IMZA_SIFRESI:-}" ]; then
+  echo "UYARI: IMZA_SIFRESI yok, geçici imza kullanılıyor"
+  export IMZA_SIFRESI=$(openssl rand -hex 24)
+fi
+python3 tv/patch/imza.py "$RUNNER_TEMP/dmb.p12" "$P12_SIFRE"
+{
+  echo "sdk.dir=$ANDROID_HOME"
+  echo "chiakiKeystore=$RUNNER_TEMP/dmb.p12"
+  echo "chiakiKeystorePW=$P12_SIFRE"
+  echo "chiakiKeyAlias=dmb"
+  echo "chiakiKeyPW=$P12_SIFRE"
+} > chiaki/android/local.properties
+
+echo "== 5/6 derleme"
+cd chiaki/android
+chmod +x gradlew
+./gradlew assembleRelease --no-daemon --stacktrace --console=plain
+cd "$KOK"
+
+echo "== 6/6 APK"
+mkdir -p cikti
+cp chiaki/android/app/build/outputs/apk/release/*.apk cikti/DublajMiBu-TV.apk
+ls -la cikti
