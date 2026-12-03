@@ -16,7 +16,7 @@ import android.view.View
 class KatmanView(context: Context) : View(context)
 {
 	data class AltyaziSatiri(val ad: String?, val metin: String)
-	data class EkranYazisi(val kutu: RectF, val metin: String, val arka: Int, val yazi: Int, val ortali: Boolean)
+	data class EkranYazisi(val kutu: RectF, val metin: String, val arka: Int, val yazi: Int, val ortali: Boolean, val yama: Bitmap? = null, val satir: Int = 1)
 
 	private val ayarlar = Ayarlar(context)
 
@@ -148,33 +148,64 @@ class KatmanView(context: Context) : View(context)
 		canvas.restore()
 	}
 
+	private val yamaBoya = Paint(Paint.FILTER_BITMAP_FLAG)
+	private val dogalTip: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+
+	/** Doğal görünüm: İngilizce yazının yeri arka planla doldurulur, Türkçesi aynı renk ve boyda, aynı yere yazılır. */
 	private fun ekranYazisiCiz(canvas: Canvas, e: EkranYazisi, w: Float, h: Float)
 	{
 		val r = RectF(e.kutu.left * w, e.kutu.top * h, e.kutu.right * w, e.kutu.bottom * h)
 		if(r.width() < 4 || r.height() < 4) return
-		val pay = r.height() * 0.08f
-		r.inset(-pay, -pay)
-		kutuBoya.color = e.arka
-		canvas.drawRoundRect(r, pay * 1.5f, pay * 1.5f, kutuBoya)
-
-		yaziBoya.typeface = yaziTipi(true)
+		val satir = e.satir.coerceAtLeast(1)
+		val satirY = r.height() / satir
+		yaziBoya.typeface = dogalTip
 		yaziBoya.color = e.yazi
-		var boyut = (r.height() * 0.72f).coerceAtMost(h * 0.06f)
-		val genislik = r.width().toInt().coerceAtLeast(1)
-		var katman: StaticLayout
-		var deneme = 0
-		while(true)
+		yaziBoya.clearShadowLayer()
+		var boyut = satirY * 0.92f
+		yaziBoya.textSize = boyut
+		// tek satırlık yazı: önce aynı boy, sığmazsa en çok %22 küçülür, yine sığmazsa yazı sağa doğru uzar
+		var genislik = r.width()
+		val katman: StaticLayout
+		if(satir == 1)
 		{
-			yaziBoya.textSize = boyut
-			katman = StaticLayout.Builder.obtain(e.metin, 0, e.metin.length, yaziBoya, genislik)
+			var olcu = yaziBoya.measureText(e.metin)
+			if(olcu > r.width())
+			{
+				boyut = maxOf(boyut * 0.78f, boyut * r.width() / olcu)
+				yaziBoya.textSize = boyut
+				olcu = yaziBoya.measureText(e.metin)
+			}
+			genislik = maxOf(r.width(), olcu + boyut * 0.1f)
+			katman = StaticLayout.Builder.obtain(e.metin, 0, e.metin.length, yaziBoya, Math.ceil(genislik.toDouble()).toInt())
 				.setAlignment(if(e.ortali) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
-				.setLineSpacing(0f, 0.95f).setIncludePad(false).build()
-			if((katman.height <= r.height() * 1.05f && enUzunSatir(katman) <= genislik + 1) || boyut < h * 0.012f || deneme > 14) break
-			boyut *= 0.9f
-			deneme++
+				.setIncludePad(false).setMaxLines(1).build()
+		}
+		else
+		{
+			var k: StaticLayout
+			var d = 0
+			while(true)
+			{
+				yaziBoya.textSize = boyut
+				k = StaticLayout.Builder.obtain(e.metin, 0, e.metin.length, yaziBoya, r.width().toInt().coerceAtLeast(1))
+					.setAlignment(if(e.ortali) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
+					.setIncludePad(false).build()
+				if(k.height <= r.height() * 1.08f || d > 10) break
+				boyut *= 0.92f; d++
+			}
+			katman = k
+		}
+		// arka plan yaması (İngilizceyi siler); Türkçe daha uzunsa yama da o kadar uzar
+		val pay = GoruntuOkuyucu.YAMA_PAYI * w / GoruntuOkuyucu.KARE_G
+		val hedef = RectF(r.left - pay, r.top - pay, r.left + genislik + pay, maxOf(r.bottom, r.top + katman.height) + pay)
+		val yama = e.yama
+		if(yama != null && !yama.isRecycled) canvas.drawBitmap(yama, null, hedef, yamaBoya)
+		else
+		{
+			kutuBoya.color = e.arka
+			canvas.drawRect(hedef, kutuBoya)
 		}
 		canvas.save()
-		canvas.clipRect(r.left - pay, r.top - pay * 2, r.right + pay, r.bottom + pay * 2)
 		canvas.translate(r.left, r.top + (r.height() - katman.height) / 2f)
 		katman.draw(canvas)
 		canvas.restore()

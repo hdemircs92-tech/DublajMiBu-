@@ -28,6 +28,7 @@ class GoruntuOkuyucu(
 		private const val TAG = "DmbOkuyucu"
 		const val KARE_G = 1600
 		const val KARE_Y = 900
+		const val YAMA_PAYI = 3
 		private val AD_DESENI = Regex("^\\s*([A-Z][A-Za-z'.\\-]{1,20}(?: [A-Z][A-Za-z'.\\-]{1,20}){0,2})\\s*:\\s*(.+)$")
 	}
 
@@ -42,7 +43,7 @@ class GoruntuOkuyucu(
 	@Volatile private var bekleyenAnahtar: String? = null
 
 	// ---- ekran yazıları durumu ----
-	private class Ogeler(var kutu: RectF, val kaynak: String, var tr: String?, var arka: Int, var yazi: Int, var kayip: Int, val ortali: Boolean)
+	private class Ogeler(var kutu: RectF, val kaynak: String, var tr: String?, var arka: Int, var yazi: Int, var kayip: Int, val ortali: Boolean, var yama: Bitmap?, var satir: Int)
 	private val ogeler = LinkedHashMap<String, Ogeler>()
 	private val cevriliyor = ConcurrentHashMap.newKeySet<String>()
 	private var sonKucuk: IntArray? = null
@@ -255,9 +256,9 @@ class GoruntuOkuyucu(
 			val my = bk.exactCenterY() / KARE_Y
 			if(mx in b.sol..b.sag && my in b.ust..b.alt) continue      // altyazı bölgesi ayrı okunuyor
 			if(paragrafMi(satirlar))
-				ogeIsle(satirlar.joinToString(" ") { it.text.trim() }, bk, gorulen, false)
+				ogeIsle(satirlar.joinToString(" ") { it.text.trim() }, bk, gorulen, false, satirlar.size)
 			else for(s in satirlar)
-				ogeIsle(s.text.trim(), s.boundingBox!!, gorulen, false)
+				ogeIsle(s.text.trim(), s.boundingBox!!, gorulen, false, 1)
 		}
 		val it_ = ogeler.entries.iterator()
 		while(it_.hasNext())
@@ -294,7 +295,7 @@ class GoruntuOkuyucu(
 		return k.joinToString(" ")
 	}
 
-	private fun ogeIsle(metin_: String, kutu: Rect, gorulen: HashSet<String>, ortali: Boolean)
+	private fun ogeIsle(metin_: String, kutu: Rect, gorulen: HashSet<String>, ortali: Boolean, satir: Int)
 	{
 		val metin = simgeTemizle(metin_)
 		val n = Normal.norm(metin)
@@ -307,11 +308,12 @@ class GoruntuOkuyucu(
 		{
 			var_.kutu = r
 			var_.kayip = 0
+			var_.yama = yamaYap(kutu)      // arkadaki görüntü değişirse yama da tazelenir
 			return
 		}
 		val (arka, yazi) = renkler(kutu)
 		val hazir = depo.hemenBul(metin)?.tr
-		val oge = Ogeler(r, metin, hazir, arka, yazi, 0, ortali)
+		val oge = Ogeler(r, metin, hazir, arka, yazi, 0, ortali, yamaYap(kutu), satir)
 		ogeler[n] = oge
 	}
 
@@ -332,6 +334,47 @@ class GoruntuOkuyucu(
 		}
 	}
 
+	/** PC'deki gibi doğal görünüm: İngilizce yazının yeri, çevresindeki renklerden yumuşakça doldurulur (yazı silinmiş gibi).
+	 *  Her iç nokta, aynı satırdaki sol/sağ kenar ile aynı sütundaki üst/alt kenar renklerinin ağırlıklı karışımıdır. */
+	private fun yamaYap(k: Rect): Bitmap?
+	{
+		val pay = YAMA_PAYI
+		val x0 = (k.left - pay).coerceIn(0, KARE_G - 2)
+		val y0 = (k.top - pay).coerceIn(0, KARE_Y - 2)
+		val x1 = (k.right + pay).coerceIn(x0 + 2, KARE_G - 1)
+		val y1 = (k.bottom + pay).coerceIn(y0 + 2, KARE_Y - 1)
+		val w = x1 - x0 + 1
+		val h = y1 - y0 + 1
+		if(w < 4 || h < 4 || w * h > 600_000) return null
+		val p = IntArray(w * h)
+		try { kare.getPixels(p, 0, w, x0, y0, w, h) } catch(e: Exception) { return null }
+		val o = IntArray(w * h)
+		for(y in 0 until h)
+		{
+			val sol = p[y * w]; val sag = p[y * w + w - 1]
+			val fy = y.toFloat() / (h - 1)
+			for(x in 0 until w)
+			{
+				val ust = p[x]; val alt = p[(h - 1) * w + x]
+				val fx = x.toFloat() / (w - 1)
+				// yatay ve dikey ara değer; kenara yakın olan yön daha ağır basar
+				val dx = minOf(fx, 1f - fx); val dy = minOf(fy, 1f - fy)
+				val ay = if(dx + dy <= 0f) 0.5f else dy / (dx + dy)   // ay: yatay ağırlığı
+				var renk = 0xFF shl 24
+				var sh = 16
+				while(sh >= 0)
+				{
+					val yatay = ((sol shr sh) and 0xFF) * (1f - fx) + ((sag shr sh) and 0xFF) * fx
+					val dikey = ((ust shr sh) and 0xFF) * (1f - fy) + ((alt shr sh) and 0xFF) * fy
+					renk = renk or ((yatay * ay + dikey * (1f - ay)).toInt().coerceIn(0, 255) shl sh)
+					sh -= 8
+				}
+				o[y * w + x] = renk
+			}
+		}
+		return Bitmap.createBitmap(o, w, h, Bitmap.Config.ARGB_8888)
+	}
+
 	private fun sayiAgirlikli(s: String): Boolean
 	{
 		val harf = s.count { it.isLetter() }
@@ -343,7 +386,7 @@ class GoruntuOkuyucu(
 	{
 		val liste = synchronized(ogeler) {
 			ogeler.values.filter { it.tr != null && Normal.norm(it.tr!!) != Normal.norm(it.kaynak) }
-				.map { KatmanView.EkranYazisi(it.kutu, it.tr!!, it.arka, it.yazi, it.ortali) }
+				.map { KatmanView.EkranYazisi(it.kutu, it.tr!!, it.arka, it.yazi, it.ortali, it.yama, it.satir) }
 		}
 		katman.ekranGoster(liste)
 	}
